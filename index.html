@@ -1,0 +1,1606 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Horror Typing Maze: Survive to Poly Not Mono (3D VR Puzzle)</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Three.js for 3D VR Maze Environment -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <!-- Mammoth.js for Client-Side .DOCX Text Extraction -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/mammoth/1.6.0/mammoth.browser.min.js"></script>
+    <!-- Google Fonts: Inter & JetBrains Mono & Creepster -->
+    <link href="https://fonts.googleapis.com/css2?family=Creepster&family=Inter:wght@400;600;700;900&family=JetBrains+Mono:wght@400;700&display=swap" rel="stylesheet">
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #050204;
+            color: #f3e8ee;
+            overflow: hidden;
+            user-select: none;
+        }
+        .font-horror {
+            font-family: 'Creepster', cursive;
+            letter-spacing: 0.08em;
+        }
+        .font-mono-code {
+            font-family: 'JetBrains Mono', monospace;
+        }
+        /* VR Curved Vignette & Scanlines */
+        .vr-visor {
+            box-shadow: inset 0 0 110px rgba(0, 0, 0, 0.95), inset 0 0 35px rgba(220, 38, 38, 0.25);
+            background: radial-gradient(circle at center, transparent 55%, rgba(10, 0, 4, 0.85) 100%);
+        }
+        .scanlines {
+            background: linear-gradient(
+                to bottom,
+                rgba(255,255,255,0),
+                rgba(255,255,255,0) 50%,
+                rgba(220, 20, 60, 0.04) 50%,
+                rgba(220, 20, 60, 0.04)
+            );
+            background-size: 100% 4px;
+        }
+        /* Custom Scrollbar for Logs & Text */
+        ::-webkit-scrollbar {
+            width: 6px;
+            height: 6px;
+        }
+        ::-webkit-scrollbar-track {
+            background: #120408;
+        }
+        ::-webkit-scrollbar-thumb {
+            background: #881337;
+            border-radius: 9999px;
+        }
+        ::-webkit-scrollbar-thumb:hover {
+            background: #e11d48;
+        }
+        @keyframes pulseBlood {
+            0%, 100% { box-shadow: 0 0 15px rgba(225, 29, 72, 0.5); }
+            50% { box-shadow: 0 0 32px rgba(225, 29, 72, 0.95); }
+        }
+        .animate-blood-glow {
+            animation: pulseBlood 2s infinite;
+        }
+        @keyframes shakeScreen {
+            0%, 100% { transform: translate(0, 0); }
+            20% { transform: translate(-8px, 4px); }
+            40% { transform: translate(8px, -4px); }
+            60% { transform: translate(-6px, -3px); }
+            80% { transform: translate(6px, 3px); }
+        }
+        .shake-active {
+            animation: shakeScreen 0.35s ease-in-out;
+        }
+        .word-correct {
+            color: #10b981;
+            text-shadow: 0 0 10px rgba(16, 185, 129, 0.8);
+        }
+        .word-current {
+            background: rgba(225, 29, 72, 0.35);
+            border-bottom: 2px solid #fb7185;
+            color: #ffffff;
+            padding: 0 4px;
+            border-radius: 4px;
+            box-shadow: 0 0 14px rgba(225, 29, 72, 0.7);
+        }
+        .word-trapped {
+            background: rgba(239, 68, 68, 0.75) !important;
+            border-bottom: 2px solid #fef08a !important;
+            color: #fef08a !important;
+            box-shadow: 0 0 20px rgba(239, 68, 68, 1) !important;
+        }
+    </style>
+</head>
+<body class="relative w-screen h-screen overflow-hidden select-none">
+
+    <!-- 3D WebGL Maze Canvas -->
+    <div id="three-container" class="fixed inset-0 z-0"></div>
+
+    <!-- 2D Blood Fireworks & Mouse Blood Sparkler Trail Canvas -->
+    <canvas id="fx-canvas" class="fixed inset-0 z-10 pointer-events-none"></canvas>
+
+    <!-- VR Visor Overlay & Damage Flash -->
+    <div id="vr-overlay" class="fixed inset-0 z-10 pointer-events-none vr-visor scanlines transition-all duration-300"></div>
+    <div id="damage-flash" class="fixed inset-0 z-10 pointer-events-none bg-red-700/0 transition-colors duration-150"></div>
+
+    <!-- TOP VR HUD BAR -->
+    <header class="relative z-20 flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 bg-black/80 border-b border-rose-900/60 backdrop-blur-md">
+        <!-- Brand & Level Badge -->
+        <div class="flex items-center gap-3">
+            <div class="flex items-center justify-center w-10 h-10 rounded-xl bg-gradient-to-br from-rose-700 to-red-950 border border-rose-500/50 shadow-lg shadow-rose-950/80">
+                <span class="text-xl">🩸</span>
+            </div>
+            <div>
+                <h1 class="font-horror text-xl sm:text-2xl text-rose-500 tracking-wider leading-none drop-shadow">
+                    SURVIVE TO POLY NOT MONO
+                </h1>
+                <div class="flex items-center gap-2 text-[11px] text-rose-200/80 font-mono-code mt-0.5">
+                    <span id="hud-level-badge" class="px-2 py-0.5 rounded bg-rose-950/90 border border-rose-700/70 text-rose-300 font-bold">LEVEL 1 / 100</span>
+                    <span id="hud-skill-badge" class="px-2 py-0.5 rounded bg-emerald-950/80 border border-emerald-700/60 text-emerald-300">SKILL: SHADOW SPRINT</span>
+                </div>
+            </div>
+        </div>
+
+        <!-- Core Live Stats (Lives, Health, Timer, WPM, Accuracy, Allies) -->
+        <div class="flex flex-wrap items-center gap-2 sm:gap-4 text-xs font-mono-code">
+            <!-- Lives -->
+            <div class="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-rose-950/70 border border-rose-800/70">
+                <span class="text-rose-400 font-bold">LIVES:</span>
+                <span id="hud-lives" class="text-white font-bold text-sm">❤️❤️❤️ (3)</span>
+            </div>
+
+            <!-- Health Bar -->
+            <div class="flex flex-col w-28 sm:w-36 px-2.5 py-1 rounded-xl bg-zinc-950/90 border border-rose-900/60">
+                <div class="flex justify-between text-[10px] mb-0.5">
+                    <span class="text-rose-300">SANITY/HP</span>
+                    <span id="hud-hp-text" class="text-emerald-400 font-bold">100%</span>
+                </div>
+                <div class="w-full h-2 bg-zinc-900 rounded-full overflow-hidden">
+                    <div id="hud-hp-bar" class="h-full bg-gradient-to-r from-rose-600 via-red-500 to-emerald-400 transition-all duration-200" style="width: 100%;"></div>
+                </div>
+            </div>
+
+            <!-- Countdown Timer -->
+            <div class="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-950/60 border border-amber-700/70">
+                <span class="text-amber-400">⏳</span>
+                <span id="hud-timer" class="text-amber-200 font-bold text-sm">00:00</span>
+            </div>
+
+            <!-- WPM & Accuracy -->
+            <div class="hidden md:flex items-center gap-3 px-3 py-1.5 rounded-xl bg-emerald-950/50 border border-emerald-800/60">
+                <div><span class="text-emerald-400">WPM:</span> <span id="hud-wpm" class="text-white font-bold">0</span></div>
+                <div><span class="text-emerald-400">ACC:</span> <span id="hud-acc" class="text-white font-bold">100%</span></div>
+                <div><span class="text-pink-400">POLY SAVED:</span> <span id="hud-allies" class="text-white font-bold">0</span></div>
+            </div>
+        </div>
+
+        <!-- Action Buttons: Audio Toggle & Permanent Vault/Leaderboard -->
+        <div class="flex items-center gap-2">
+            <button id="btn-toggle-audio" class="px-3 py-2 rounded-xl bg-zinc-900/90 hover:bg-rose-950 border border-rose-800/60 text-xs font-bold text-rose-200 transition cursor-pointer" title="Toggle AI Voice & Blood SFX">
+                🔊 AI & SFX: ON
+            </button>
+            <button id="btn-open-vault" class="px-3 py-2 rounded-xl bg-gradient-to-r from-rose-800 to-red-900 hover:from-rose-700 hover:to-red-800 border border-rose-500/60 text-xs font-bold text-white shadow-md shadow-rose-950 transition cursor-pointer">
+                🏆 PERMANENT VAULT & RECORDS
+            </button>
+        </div>
+    </header>
+
+    <!-- MAIN INTERACTIVE STAGE -->
+    <main class="relative z-20 flex flex-col justify-between h-[calc(100vh-64px)] p-3 sm:p-5 pointer-events-none">
+
+        <!-- TOP-CENTER THREAT & RADAR STATUS -->
+        <div class="flex flex-col items-center gap-2 pointer-events-auto">
+            <div id="threat-banner" class="px-4 py-1.5 rounded-full bg-black/85 border border-rose-700/80 text-xs sm:text-sm font-mono-code text-rose-200 shadow-lg flex items-center gap-2">
+                <span class="inline-block w-2.5 h-2.5 rounded-full bg-rose-500 animate-ping"></span>
+                <span id="threat-text">UPLOAD A UNIQUE .DOCX OR .HTML FILE TO ENTER MAZE LEVEL 1</span>
+            </div>
+
+            <!-- Maze Exit Progress Bar -->
+            <div id="maze-progress-wrapper" class="hidden w-full max-w-2xl bg-black/80 border border-emerald-800/70 rounded-full p-1 backdrop-blur-md">
+                <div class="flex justify-between text-[10px] font-mono-code px-2 mb-0.5 text-emerald-300">
+                    <span>🚪 ENTRANCE</span>
+                    <span id="maze-progress-label">0 / 0 WORDS TO EXIT PORTAL</span>
+                    <span>🌀 POLY EXIT</span>
+                </div>
+                <div class="w-full h-2.5 bg-zinc-950 rounded-full overflow-hidden">
+                    <div id="maze-progress-bar" class="h-full bg-gradient-to-r from-rose-600 via-amber-500 to-emerald-400 transition-all duration-150" style="width: 0%;"></div>
+                </div>
+            </div>
+        </div>
+
+        <!-- CENTER UPLOAD GATEWAY CARD (Shown before file upload / between levels) -->
+        <section id="upload-gateway" class="mx-auto my-auto w-full max-w-2xl bg-zinc-950/90 border-2 border-rose-700/80 rounded-3xl p-5 sm:p-7 shadow-2xl shadow-rose-950/90 backdrop-blur-xl pointer-events-auto animate-blood-glow">
+            <div class="text-center mb-4">
+                <span class="inline-block px-3 py-1 rounded-full bg-rose-950 border border-rose-600/60 text-rose-300 text-xs font-mono-code mb-2">
+                    3D VR LABYRINTH • LEVELS 1 TO 100 • PERMANENT ANTI-DUPLICATE LOCK
+                </span>
+                <h2 class="font-horror text-3xl sm:text-4xl text-rose-500 tracking-wide">
+                    ESCAPE THE MONOGAMY GUARDS & DEMENTORS
+                </h2>
+                <p class="text-xs sm:text-sm text-zinc-300 mt-1.5 leading-relaxed">
+                    Upload <strong class="text-rose-400">ONLY a .DOCX or .HTML file</strong> (stories, reports, essays, documentaries). Your exact words become the maze path & timer. Type accurately to trigger <strong class="text-rose-400">Blood Fireworks</strong>, rescue trapped <strong class="text-emerald-400">Polyamory & Single Allies (+1 Life)</strong>, and outrun Exes, Rebounds, & Dementors!
+                </p>
+            </div>
+
+            <!-- Player Name & Current Level Info -->
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-4">
+                <div>
+                    <label class="block text-[11px] font-mono-code text-rose-300 mb-1">SURVIVOR CODENAME (SAVED FOREVER):</label>
+                    <input id="player-name-input" type="text" maxlength="24" placeholder="Enter your survivor name..."
+                        class="w-full px-3.5 py-2.5 rounded-xl bg-black/90 border border-rose-800/80 text-white text-sm font-mono-code focus:outline-none focus:border-emerald-400">
+                </div>
+                <div class="flex flex-col justify-center px-3.5 py-2 rounded-xl bg-rose-950/40 border border-rose-800/60 font-mono-code text-xs">
+                    <div class="text-rose-300">NEXT UNLOCKED STAGE: <span id="gateway-next-level" class="text-emerald-400 font-bold">LEVEL 1 / 100</span></div>
+                    <div class="text-zinc-400 text-[11px] mt-0.5">LOCKED FILES IN VAULT: <span id="gateway-locked-count" class="text-rose-400 font-bold">0</span></div>
+                </div>
+            </div>
+
+            <!-- Strict .DOCX & .HTML Dropzone -->
+            <label id="drop-zone" for="file-upload-input"
+                class="flex flex-col items-center justify-center w-full p-6 border-2 border-dashed border-rose-600/80 hover:border-emerald-400 rounded-2xl bg-gradient-to-b from-rose-950/30 to-black/80 hover:bg-rose-950/50 transition cursor-pointer group">
+                <div class="text-4xl mb-2 group-hover:scale-110 transition-transform">📄🩸</div>
+                <p class="text-sm sm:text-base font-bold text-white text-center">
+                    Click or Drag & Drop <span class="text-rose-400 underline">.DOCX</span> or <span class="text-emerald-400 underline">.HTML</span> File Here
+                </p>
+                <p class="text-[11px] text-zinc-400 font-mono-code mt-1 text-center">
+                    STRICT RULE: Each file is permanently SHA-256 locked forever. No retakes on past uploaded files!
+                </p>
+                <input id="file-upload-input" type="file" accept=".docx,.html,.htm,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/html" class="hidden">
+            </label>
+
+            <!-- Status / Error Message Box -->
+            <div id="upload-feedback" class="hidden mt-3 p-3 rounded-xl bg-red-950/90 border border-red-500 text-xs font-mono-code text-red-200"></div>
+        </section>
+
+        <!-- BOTTOM VR TYPING TERMINAL HUD (Active during Maze Gameplay) -->
+        <section id="typing-terminal" class="hidden mx-auto w-full max-w-4xl bg-black/90 border-2 border-rose-700/80 rounded-3xl p-4 sm:p-5 shadow-2xl shadow-rose-950 backdrop-blur-xl pointer-events-auto">
+            <!-- Top Row: File Meta & Trap Warning -->
+            <div class="flex flex-wrap items-center justify-between gap-2 mb-2 text-xs font-mono-code">
+                <div class="flex items-center gap-2">
+                    <span class="px-2 py-0.5 rounded bg-rose-900/80 text-rose-200 font-bold" id="active-file-name">document.docx</span>
+                    <span class="text-zinc-400" id="active-word-count">0 Words</span>
+                </div>
+                <div id="trap-status-indicator" class="px-2.5 py-0.5 rounded bg-emerald-950 border border-emerald-600/60 text-emerald-300 font-bold">
+                    ✅ PATH CLEAR — TYPE TO SPRINT & TRIGGER BLOOD FIREWORKS
+                </div>
+            </div>
+
+            <!-- Live Sentence / Paragraph Passage Display -->
+            <div id="passage-display"
+                class="w-full max-h-28 sm:max-h-32 overflow-y-auto p-3.5 rounded-2xl bg-zinc-950/95 border border-rose-900/70 text-base sm:text-lg font-mono-code leading-relaxed text-zinc-300 mb-3 select-none">
+            </div>
+
+            <!-- Active Typing Input Box -->
+            <div class="relative flex items-center gap-2">
+                <input id="typing-input" type="text" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"
+                    placeholder="Type the highlighted word above and press SPACE (or keep typing)..."
+                    class="w-full px-4 py-3 rounded-2xl bg-rose-950/30 border-2 border-rose-600 focus:border-emerald-400 text-white text-base sm:text-lg font-mono-code focus:outline-none shadow-inner">
+                <button id="btn-use-skill" class="shrink-0 px-4 py-3 rounded-2xl bg-gradient-to-r from-emerald-700 to-teal-900 hover:from-emerald-600 hover:to-teal-800 border border-emerald-400/60 text-xs sm:text-sm font-bold text-white shadow-lg transition cursor-pointer">
+                    ⚡ SKILL (READY)
+                </button>
+            </div>
+        </section>
+    </main>
+
+    <!-- MODAL: DUPLICATE FILE / LEVEL RESULT / GAME OVER -->
+    <div id="event-modal" class="fixed inset-0 z-40 hidden items-center justify-center bg-black/85 backdrop-blur-md p-4">
+        <div id="event-modal-card" class="w-full max-w-lg bg-zinc-950 border-2 border-rose-600 rounded-3xl p-6 text-center shadow-2xl shadow-rose-950">
+            <div id="event-modal-icon" class="text-5xl mb-3">🚫</div>
+            <h3 id="event-modal-title" class="font-horror text-3xl text-rose-500 mb-2">DUPLICATE FILE BLOCKED!</h3>
+            <p id="event-modal-body" class="text-sm text-zinc-200 font-mono-code leading-relaxed mb-5"></p>
+            <button id="event-modal-close" class="w-full py-3 rounded-2xl bg-gradient-to-r from-rose-700 to-red-900 hover:from-rose-600 hover:to-red-800 border border-rose-400/50 text-white font-bold text-sm tracking-wider uppercase cursor-pointer">
+                ACKNOWLEDGE & CONTINUE
+            </button>
+        </div>
+    </div>
+
+    <!-- MODAL: PERMANENT REAL-TIME RECORD HISTORY & HIGHSCORE LEADERBOARD -->
+    <div id="vault-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/85 backdrop-blur-md p-3 sm:p-6">
+        <div id="vault-modal-card" class="w-full max-w-5xl max-h-[90vh] flex flex-col bg-zinc-950 border-2 border-rose-700/90 rounded-3xl p-5 sm:p-6 shadow-2xl shadow-rose-950 overflow-hidden">
+            <div class="flex items-center justify-between border-b border-rose-900/70 pb-3 mb-4">
+                <div>
+                    <h2 class="font-horror text-2xl sm:text-3xl text-rose-500">PERMANENT REAL-TIME RECORD VAULT & HIGHSCORES</h2>
+                    <p class="text-xs font-mono-code text-zinc-400">
+                        IMMUTABLE LOCAL STORAGE • NEVER DELETED • TRACKS ALL .DOCX / .HTML UPLOADS, WPM, ACCURACY & LEVELS (1–100)
+                    </p>
+                </div>
+                <button id="btn-close-vault" class="px-3.5 py-2 rounded-xl bg-rose-950 hover:bg-rose-800 border border-rose-600 text-xs font-bold text-white cursor-pointer">
+                    ✕ CLOSE
+                </button>
+            </div>
+
+            <!-- Tabs -->
+            <div class="flex gap-2 mb-4 font-mono-code text-xs">
+                <button id="tab-highscores" class="px-4 py-2 rounded-xl bg-rose-700 text-white font-bold cursor-pointer">
+                    🏆 FASTEST MAZE TYPISTS (HIGHSCORES)
+                </button>
+                <button id="tab-uploads" class="px-4 py-2 rounded-xl bg-zinc-900 text-zinc-300 hover:bg-zinc-800 border border-zinc-700 font-bold cursor-pointer">
+                    🔒 PERMANENT LOCKED FILES & HISTORY (<span id="vault-total-files">0</span>)
+                </button>
+            </div>
+
+            <!-- Highscores Table -->
+            <div id="panel-highscores" class="flex-1 overflow-y-auto rounded-2xl border border-rose-900/60 bg-black/70">
+                <table class="w-full text-left border-collapse font-mono-code text-xs">
+                    <thead class="bg-rose-950/90 text-rose-200 sticky top-0">
+                        <tr>
+                            <th class="p-3">RANK</th>
+                            <th class="p-3">SURVIVOR</th>
+                            <th class="p-3">LEVEL</th>
+                            <th class="p-3">WPM</th>
+                            <th class="p-3">ACCURACY</th>
+                            <th class="p-3">POLY SAVED</th>
+                            <th class="p-3">EXACT WORDS</th>
+                            <th class="p-3">DATE & TIME</th>
+                        </tr>
+                    </thead>
+                    <tbody id="highscore-tbody" class="divide-y divide-rose-950/60 text-zinc-200"></tbody>
+                </table>
+            </div>
+
+            <!-- Locked Files & History Table -->
+            <div id="panel-uploads" class="hidden flex-1 overflow-y-auto rounded-2xl border border-rose-900/60 bg-black/70">
+                <table class="w-full text-left border-collapse font-mono-code text-xs">
+                    <thead class="bg-rose-950/90 text-rose-200 sticky top-0">
+                        <tr>
+                            <th class="p-3">LVL</th>
+                            <th class="p-3">FILENAME (.DOCX/.HTML)</th>
+                            <th class="p-3">EXACT WORDS</th>
+                            <th class="p-3">STATUS</th>
+                            <th class="p-3">SHA-256 LOCK SIGNATURE</th>
+                            <th class="p-3">PERMANENT TIMESTAMP</th>
+                        </tr>
+                    </thead>
+                    <tbody id="uploads-tbody" class="divide-y divide-rose-950/60 text-zinc-200"></tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        /**
+         * ============================================================================
+         * HORROR TYPING MAZE: SURVIVE TO POLY NOT MONO (3D VR EDITION)
+         * Single-File Architecture:
+         * 1. Permanent Immutable Storage Engine (Levels 1-100, SHA-256 Anti-Duplicate)
+         * 2. Web Audio API Procedural Sound Engine (Blood Fireworks, Mouse Sparkler, Dementor Growls)
+         * 3. Web Speech API Multi-Persona AI Voice Engine (Male, Female, Asian Accents)
+         * 4. 2D Canvas Blood Fireworks & Cursor Blood Trail Particle System
+         * 5. Three.js 3D VR Horror Labyrinth (Monogamy Guards, Dementors, Traps, Caged Poly Allies)
+         * 6. Client-Side .DOCX (Mammoth) & .HTML Parser + Real-Time WPM/Maze Gameplay Loop
+         * ============================================================================
+         */
+
+        // -----------------------------
+        // 1. PERMANENT STORAGE ENGINE
+        // -----------------------------
+        const STORAGE_KEYS = {
+            LOCKED_FILES: 'htm_perm_locked_files_v1',      // Array of { hash, fileName, wordCount, level, status, timestamp }
+            HIGHSCORES: 'htm_perm_highscores_v1',          // Array of { name, level, wpm, accuracy, alliesSaved, wordCount, fileName, timestamp }
+            PLAYER_NAME: 'htm_perm_player_name_v1',
+            CURRENT_LEVEL: 'htm_perm_current_level_v1'     // 1 to 100
+        };
+
+        function loadPermanentArray(key) {
+            try {
+                const raw = localStorage.getItem(key);
+                return raw ? JSON.parse(raw) : [];
+            } catch (e) {
+                console.error('Storage read error:', e);
+                return [];
+            }
+        }
+
+        function savePermanentArray(key, arr) {
+            try {
+                localStorage.setItem(key, JSON.stringify(arr));
+            } catch (e) {
+                console.error('Storage write error:', e);
+            }
+        }
+
+        function getCurrentLevel() {
+            const lvl = parseInt(localStorage.getItem(STORAGE_KEYS.CURRENT_LEVEL) || '1', 10);
+            return Math.min(100, Math.max(1, isNaN(lvl) ? 1 : lvl));
+        }
+
+        function setCurrentLevel(lvl) {
+            const clamped = Math.min(100, Math.max(1, lvl));
+            localStorage.setItem(STORAGE_KEYS.CURRENT_LEVEL, String(clamped));
+            return clamped;
+        }
+
+        function getFormattedNow() {
+            const now = new Date();
+            return now.toLocaleString('en-US', {
+                year: 'numeric',
+                month: 'short',
+                day: '2-digit',
+                hour: '2-digit',
+                minute: '2-digit',
+                second: '2-digit',
+                hour12: true
+            });
+        }
+
+        async function computeSHA256(text) {
+            const encoder = new TextEncoder();
+            const data = encoder.encode(text);
+            const hashBuffer = await crypto.subtle.digest('SHA-256', data);
+            const hashArray = Array.from(new Uint8Array(hashBuffer));
+            return hashArray.map(b => b.toString(16).padStart(2, '0')).join('');
+        }
+
+        // -----------------------------
+        // 2. WEB AUDIO API SFX ENGINE
+        // -----------------------------
+        class HorrorAudioEngine {
+            constructor() {
+                this.ctx = null;
+                this.enabled = true;
+                this.lastHoverSoundTime = 0;
+            }
+
+            init() {
+                if (!this.ctx) {
+                    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+                    if (AudioCtx) this.ctx = new AudioCtx();
+                }
+                if (this.ctx && this.ctx.state === 'suspended') {
+                    this.ctx.resume();
+                }
+            }
+
+            // Subtle blood sparkler / sizzle sound on mouse movement
+            playMouseBloodSparkle() {
+                if (!this.enabled) return;
+                const nowMs = performance.now();
+                if (nowMs - this.lastHoverSoundTime < 95) return; // Throttle for smooth atmospheric sizzle
+                this.lastHoverSoundTime = nowMs;
+
+                this.init();
+                if (!this.ctx) return;
+
+                const t = this.ctx.currentTime;
+                const osc = this.ctx.createOscillator();
+                const gain = this.ctx.createGain();
+                osc.type = 'triangle';
+                osc.frequency.setValueAtTime(520 + Math.random() * 480, t);
+                osc.frequency.exponentialRampToValueAtTime(140, t + 0.08);
+
+                gain.gain.setValueAtTime(0.035, t);
+                gain.gain.exponentialRampToValueAtTime(0.001, t + 0.08);
+
+                osc.connect(gain);
+                gain.connect(this.ctx.destination);
+                osc.start(t);
+                osc.stop(t + 0.085);
+            }
+
+            // Explosive Blood Firework pop + crimson chime on correct word
+            playBloodFirework() {
+                if (!this.enabled) return;
+                this.init();
+                if (!this.ctx) return;
+
+                const t = this.ctx.currentTime;
+
+                // Firework crackle burst (white noise)
+                const bufferSize = this.ctx.sampleRate * 0.22;
+                const buffer = this.ctx.createBuffer(1, bufferSize, this.ctx.sampleRate);
+                const data = buffer.getChannelData(0);
+                for (let i = 0; i < bufferSize; i++) {
+                    data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (bufferSize * 0.28));
+                }
+                const noise = this.ctx.createBufferSource();
+                noise.buffer = buffer;
+
+                const filter = this.ctx.createBiquadFilter();
+                filter.type = 'bandpass';
+                filter.frequency.setValueAtTime(1400, t);
+
+                const noiseGain = this.ctx.createGain();
+                noiseGain.gain.setValueAtTime(0.22, t);
+                noiseGain.gain.exponentialRampToValueAtTime(0.001, t + 0.22);
+
+                noise.connect(filter);
+                filter.connect(noiseGain);
+                noiseGain.connect(this.ctx.destination);
+                noise.start(t);
+
+                // Ascending crimson synth spark
+                const osc = this.ctx.createOscillator();
+                const oscGain = this.ctx.createGain();
+                osc.type = 'sine';
+                osc.frequency.setValueAtTime(320, t);
+                osc.frequency.exponentialRampToValueAtTime(880, t + 0.16);
+                oscGain.gain.setValueAtTime(0.14, t);
+                oscGain.gain.exponentialRampToValueAtTime(0.001, t + 0.18);
+
+                osc.connect(oscGain);
+                oscGain.connect(this.ctx.destination);
+                osc.start(t);
+                osc.stop(t + 0.19);
+            }
+
+            // Typo / Trap / Monogamy Guard & Dementor Screech
+            playTrapHorrorScreech() {
+                if (!this.enabled) return;
+                this.init();
+                if (!this.ctx) return;
+
+                const t = this.ctx.currentTime;
+                const osc1 = this.ctx.createOscillator();
+                const osc2 = this.ctx.createOscillator();
+                const gain = this.ctx.createGain();
+
+                osc1.type = 'sawtooth';
+                osc2.type = 'square';
+                osc1.frequency.setValueAtTime(160, t);
+                osc1.frequency.linearRampToValueAtTime(65, t + 0.38);
+
+                osc2.frequency.setValueAtTime(167, t);
+                osc2.frequency.linearRampToValueAtTime(58, t + 0.38);
+
+                gain.gain.setValueAtTime(0.22, t);
+                gain.gain.exponentialRampToValueAtTime(0.001, t + 0.4);
+
+                osc1.connect(gain);
+                osc2.connect(gain);
+                gain.connect(this.ctx.destination);
+
+                osc1.start(t);
+                osc2.start(t);
+                osc1.stop(t + 0.41);
+                osc2.stop(t + 0.41);
+            }
+
+            // Polyamory / Single Ally Rescued Harmonic Chime
+            playAllyRescueChime() {
+                if (!this.enabled) return;
+                this.init();
+                if (!this.ctx) return;
+
+                const notes = [523.25, 659.25, 783.99, 1046.5];
+                notes.forEach((freq, idx) => {
+                    const t = this.ctx.currentTime + idx * 0.06;
+                    const osc = this.ctx.createOscillator();
+                    const gain = this.ctx.createGain();
+                    osc.type = 'triangle';
+                    osc.frequency.setValueAtTime(freq, t);
+                    gain.gain.setValueAtTime(0.14, t);
+                    gain.gain.exponentialRampToValueAtTime(0.001, t + 0.35);
+                    osc.connect(gain);
+                    gain.connect(this.ctx.destination);
+                    osc.start(t);
+                    osc.stop(t + 0.36);
+                });
+            }
+        }
+
+        const audioFX = new HorrorAudioEngine();
+
+        // -----------------------------
+        // 3. AI MULTI-VOICE NARRATOR
+        // -----------------------------
+        class AIVoiceNarrator {
+            constructor() {
+                this.voices = [];
+                this.personaIndex = 0;
+                if ('speechSynthesis' in window) {
+                    const loadVoices = () => {
+                        this.voices = window.speechSynthesis.getVoices();
+                    };
+                    loadVoices();
+                    window.speechSynthesis.onvoiceschanged = loadVoices;
+                }
+            }
+
+            speak(text, forceInterrupt = true) {
+                if (!audioFX.enabled || !('speechSynthesis' in window)) return;
+                try {
+                    if (forceInterrupt) window.speechSynthesis.cancel();
+                    const utter = new SpeechSynthesisUtterance(text);
+
+                    // Rotate between Male, Female, and Asian-accented voices when available
+                    const asianVoices = this.voices.filter(v => /zh|ja|ko|fil|en-PH|en-SG|en-IN/i.test(v.lang));
+                    const femaleVoices = this.voices.filter(v => /female|zira|samantha|victoria|google us english/i.test(v.name));
+                    const maleVoices = this.voices.filter(v => /male|david|daniel|alex|google uk english male/i.test(v.name));
+
+                    const poolChoice = this.personaIndex % 3;
+                    this.personaIndex++;
+
+                    if (poolChoice === 0 && femaleVoices.length) {
+                        utter.voice = femaleVoices[0];
+                        utter.pitch = 1.08;
+                    } else if (poolChoice === 1 && maleVoices.length) {
+                        utter.voice = maleVoices[0];
+                        utter.pitch = 0.85;
+                    } else if (asianVoices.length) {
+                        utter.voice = asianVoices[0];
+                        utter.pitch = 1.02;
+                    } else if (this.voices.length) {
+                        utter.voice = this.voices[this.personaIndex % this.voices.length];
+                    }
+
+                    utter.rate = 1.06;
+                    utter.volume = 0.95;
+                    window.speechSynthesis.speak(utter);
+                } catch (e) {
+                    console.warn('Speech synthesis skipped:', e);
+                }
+            }
+        }
+
+        const aiVoice = new AIVoiceNarrator();
+
+        // -----------------------------
+        // 4. BLOOD FIREWORKS & CURSOR TRAIL FX
+        // -----------------------------
+        const fxCanvas = document.getElementById('fx-canvas');
+        const fxCtx = fxCanvas.getContext('2d');
+        let particles = [];
+
+        function resizeFxCanvas() {
+            fxCanvas.width = window.innerWidth;
+            fxCanvas.height = window.innerHeight;
+        }
+        window.addEventListener('resize', resizeFxCanvas);
+        resizeFxCanvas();
+
+        function spawnBloodFirework(x, y, count = 42, isEmeraldHighlight = false) {
+            for (let i = 0; i < count; i++) {
+                const angle = (Math.PI * 2 * i) / count + (Math.random() - 0.5) * 0.3;
+                const speed = 2 + Math.random() * 6.5;
+                const colors = isEmeraldHighlight
+                    ? ['#10b981', '#34d399', '#e11d48', '#fb7185']
+                    : ['#e11d48', '#be123c', '#ff0a54', '#9f1239', '#fda4af'];
+                particles.push({
+                    x,
+                    y,
+                    vx: Math.cos(angle) * speed,
+                    vy: Math.sin(angle) * speed - 1.2,
+                    gravity: 0.14,
+                    alpha: 1,
+                    decay: 0.016 + Math.random() * 0.015,
+                    size: 2.2 + Math.random() * 3.8,
+                    color: colors[Math.floor(Math.random() * colors.length)]
+                });
+            }
+        }
+
+        function spawnCursorBloodSparkle(x, y) {
+            for (let i = 0; i < 4; i++) {
+                particles.push({
+                    x: x + (Math.random() - 0.5) * 8,
+                    y: y + (Math.random() - 0.5) * 8,
+                    vx: (Math.random() - 0.5) * 2.5,
+                    vy: (Math.random() - 0.5) * 2.5 - 0.8,
+                    gravity: 0.08,
+                    alpha: 0.95,
+                    decay: 0.035 + Math.random() * 0.02,
+                    size: 1.8 + Math.random() * 2.5,
+                    color: Math.random() > 0.25 ? '#e11d48' : '#fda4af'
+                });
+            }
+        }
+
+        window.addEventListener('mousemove', (e) => {
+            spawnCursorBloodSparkle(e.clientX, e.clientY);
+            audioFX.playMouseBloodSparkle();
+        });
+
+        window.addEventListener('touchmove', (e) => {
+            if (e.touches && e.touches[0]) {
+                spawnCursorBloodSparkle(e.touches[0].clientX, e.touches[0].clientY);
+                audioFX.playMouseBloodSparkle();
+            }
+        }, { passive: true });
+
+        function renderFxLoop() {
+            fxCtx.clearRect(0, 0, fxCanvas.width, fxCanvas.height);
+            for (let i = particles.length - 1; i >= 0; i--) {
+                const p = particles[i];
+                p.x += p.vx;
+                p.y += p.vy;
+                p.vy += p.gravity;
+                p.alpha -= p.decay;
+
+                if (p.alpha <= 0) {
+                    particles.splice(i, 1);
+                    continue;
+                }
+
+                fxCtx.save();
+                fxCtx.globalAlpha = p.alpha;
+                fxCtx.fillStyle = p.color;
+                fxCtx.shadowBlur = 12;
+                fxCtx.shadowColor = p.color;
+                fxCtx.beginPath();
+                fxCtx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
+                fxCtx.fill();
+                fxCtx.restore();
+            }
+            requestAnimationFrame(renderFxLoop);
+        }
+        renderFxLoop();
+
+        // -----------------------------
+        // 5. THREE.JS 3D VR HORROR MAZE
+        // -----------------------------
+        let scene, camera, renderer;
+        let playerGroup, exitPortal, bloodPathLight;
+        let dementors = [];
+        let polyCages = [];
+        let wallSegments = [];
+        let playerTargetZ = 0;
+        let cameraYaw = 0, cameraPitch = 0;
+        let isDraggingCamera = false, prevMouseX = 0, prevMouseY = 0;
+
+        function initThreeMaze() {
+            const container = document.getElementById('three-container');
+            scene = new THREE.Scene();
+            scene.background = new THREE.Color(0x060103);
+            scene.fog = new THREE.FogExp2(0x140207, 0.042);
+
+            camera = new THREE.PerspectiveCamera(72, window.innerWidth / window.innerHeight, 0.1, 180);
+            camera.position.set(0, 2.2, 6);
+
+            renderer = new THREE.WebGLRenderer({ antialias: true });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+            container.innerHTML = '';
+            container.appendChild(renderer.domElement);
+
+            // Horror Crimson & Emerald Emergency Lighting
+            const ambient = new THREE.AmbientLight(0x3a0814, 1.2);
+            scene.add(ambient);
+
+            bloodPathLight = new THREE.PointLight(0xff1e56, 3.2, 26);
+            bloodPathLight.position.set(0, 2.5, 2);
+            scene.add(bloodPathLight);
+
+            // Grid Floor
+            const floorGeo = new THREE.PlaneGeometry(40, 400);
+            const floorMat = new THREE.MeshStandardMaterial({
+                color: 0x110509,
+                roughness: 0.75,
+                metalness: 0.3
+            });
+            const floor = new THREE.Mesh(floorGeo, floorMat);
+            floor.rotation.x = -Math.PI / 2;
+            floor.position.z = -170;
+            scene.add(floor);
+
+            const gridHelper = new THREE.GridHelper(360, 90, 0x9f1239, 0x2a0610);
+            gridHelper.position.y = 0.02;
+            gridHelper.position.z = -170;
+            scene.add(gridHelper);
+
+            buildMazeCorridorEntities(getCurrentLevel());
+
+            // VR Look Controls via Mouse Drag
+            renderer.domElement.addEventListener('mousedown', (e) => {
+                isDraggingCamera = true;
+                prevMouseX = e.clientX;
+                prevMouseY = e.clientY;
+            });
+            window.addEventListener('mouseup', () => { isDraggingCamera = false; });
+            window.addEventListener('mousemove', (e) => {
+                if (!isDraggingCamera) return;
+                const dx = e.clientX - prevMouseX;
+                const dy = e.clientY - prevMouseY;
+                prevMouseX = e.clientX;
+                prevMouseY = e.clientY;
+                cameraYaw = Math.max(-0.65, Math.min(0.65, cameraYaw - dx * 0.003));
+                cameraPitch = Math.max(-0.35, Math.min(0.35, cameraPitch - dy * 0.003));
+            });
+
+            window.addEventListener('resize', () => {
+                camera.aspect = window.innerWidth / window.innerHeight;
+                camera.updateProjectionMatrix();
+                renderer.setSize(window.innerWidth, window.innerHeight);
+            });
+        }
+
+        function buildMazeCorridorEntities(level) {
+            // Clear old dynamic entities
+            [...wallSegments, ...dementors, ...polyCages].forEach(obj => scene.remove(obj));
+            if (exitPortal) scene.remove(exitPortal);
+            wallSegments = [];
+            dementors = [];
+            polyCages = [];
+
+            const corridorLength = 140 + Math.min(level * 2, 160);
+            const wallMat = new THREE.MeshStandardMaterial({
+                color: 0x1c070d,
+                emissive: 0x2b050e,
+                roughness: 0.6
+            });
+            const neonTrimMat = new THREE.MeshBasicMaterial({ color: 0xe11d48 });
+            const trapMat = new THREE.MeshBasicMaterial({ color: 0xffbe0b });
+
+            // Left & Right Labyrinth Walls + Corner Traps
+            for (let z = 0; z > -corridorLength; z -= 8) {
+                const offsetWave = Math.sin(z * 0.08 + level) * 2.2;
+
+                const leftWall = new THREE.Mesh(new THREE.BoxGeometry(1.5, 5.5, 7.6), wallMat);
+                leftWall.position.set(-5.5 + offsetWave, 2.75, z);
+                scene.add(leftWall);
+                wallSegments.push(leftWall);
+
+                const rightWall = new THREE.Mesh(new THREE.BoxGeometry(1.5, 5.5, 7.6), wallMat);
+                rightWall.position.set(5.5 + offsetWave, 2.75, z);
+                scene.add(rightWall);
+                wallSegments.push(rightWall);
+
+                // Glowing Blood Trim
+                const trim = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.25, 7.6), neonTrimMat);
+                trim.position.set(-4.7 + offsetWave, 1.2, z);
+                scene.add(trim);
+                wallSegments.push(trim);
+
+                // Corner Spike / Laser Traps every 24 units
+                if (Math.abs(z) % 24 === 0 && z !== 0) {
+                    const laser = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 10, 8), trapMat);
+                    laser.rotation.z = Math.PI / 2;
+                    laser.position.set(offsetWave, 0.65, z);
+                    scene.add(laser);
+                    wallSegments.push(laser);
+                }
+            }
+
+            // Spawn Caged Polyamory & Single Allies along the path
+            const allyCount = Math.min(12, 3 + Math.floor(level / 5));
+            const cageGeo = new THREE.BoxGeometry(1.6, 2.2, 1.6);
+            const cageMat = new THREE.MeshBasicMaterial({ color: 0x10b981, wireframe: true });
+            const heartGeo = new THREE.OctahedronGeometry(0.55);
+            const heartMat = new THREE.MeshBasicMaterial({ color: 0xf43f5e });
+
+            for (let i = 1; i <= allyCount; i++) {
+                const zPos = -(corridorLength / (allyCount + 1)) * i;
+                const xPos = (i % 2 === 0 ? -2.4 : 2.4) + Math.sin(zPos * 0.08 + level) * 2.0;
+
+                const group = new THREE.Group();
+                const cage = new THREE.Mesh(cageGeo, cageMat);
+                const soul = new THREE.Mesh(heartGeo, heartMat);
+                group.add(cage);
+                group.add(soul);
+                group.position.set(xPos, 1.3, zPos);
+                group.userData = { rescued: false, soul };
+                scene.add(group);
+                polyCages.push(group);
+            }
+
+            // Spawn Monogamy Guards & Dementors (Exes, Rebounds, Dumbledore vs Voldemort Specters)
+            const guardCount = Math.min(14, 4 + Math.floor(level / 4));
+            const cloakGeo = new THREE.ConeGeometry(0.95, 3.2, 12);
+            const cloakMat = new THREE.MeshStandardMaterial({
+                color: 0x090205,
+                emissive: 0x581c87,
+                emissiveIntensity: 0.6,
+                roughness: 0.4
+            });
+
+            for (let i = 0; i < guardCount; i++) {
+                const dementor = new THREE.Mesh(cloakGeo, cloakMat);
+                dementor.position.set(
+                    (Math.random() - 0.5) * 6,
+                    2.0,
+                    -18 - i * (corridorLength / guardCount)
+                );
+                dementor.userData = {
+                    baseX: dementor.position.x,
+                    speed: 0.02 + Math.random() * 0.025,
+                    phase: Math.random() * Math.PI * 2
+                };
+                scene.add(dementor);
+                dementors.push(dementor);
+            }
+
+            // Exit Portal at the end of the Maze
+            const portalGeo = new THREE.TorusGeometry(2.8, 0.35, 16, 48);
+            const portalMat = new THREE.MeshBasicMaterial({ color: 0x10b981 });
+            exitPortal = new THREE.Mesh(portalGeo, portalMat);
+            exitPortal.position.set(Math.sin(-corridorLength * 0.08 + level) * 2.2, 2.8, -corridorLength);
+            scene.add(exitPortal);
+
+            playerTargetZ = 6;
+            camera.position.set(0, 2.2, 6);
+        }
+
+        function animateThreeLoop() {
+            requestAnimationFrame(animateThreeLoop);
+            const time = performance.now() * 0.002;
+
+            // Smooth player movement along maze path
+            camera.position.z += (playerTargetZ - camera.position.z) * 0.08;
+            const targetX = Math.sin(camera.position.z * 0.08 + getCurrentLevel()) * 2.0;
+            camera.position.x += (targetX - camera.position.x) * 0.08;
+            camera.position.y = 2.2 + Math.sin(time * 2.5) * 0.06; // Subtle VR breathing bob
+
+            camera.rotation.y = cameraYaw;
+            camera.rotation.x = cameraPitch;
+
+            // Blood highlighter light follows player ahead
+            if (bloodPathLight) {
+                bloodPathLight.position.set(camera.position.x, 2.4, camera.position.z - 5);
+            }
+
+            // Animate Dementors & Monogamy Guards
+            dementors.forEach((d) => {
+                d.position.x = d.userData.baseX + Math.sin(time * 1.4 + d.userData.phase) * 2.3;
+                d.position.y = 2.0 + Math.cos(time * 2 + d.userData.phase) * 0.35;
+                d.rotation.y += 0.02;
+
+                // If active game, guards slowly creep closer when player stalls
+                if (gameState.active && d.position.z < camera.position.z - 2.5) {
+                    d.position.z += 0.012 + (gameState.level * 0.0004);
+                }
+            });
+
+            // Animate Caged Poly Allies
+            polyCages.forEach((c) => {
+                if (!c.userData.rescued) {
+                    c.userData.soul.rotation.y += 0.04;
+                    c.userData.soul.position.y = Math.sin(time * 3) * 0.2;
+                }
+            });
+
+            if (exitPortal) {
+                exitPortal.rotation.z += 0.03;
+            }
+
+            renderer.render(scene, camera);
+        }
+
+        // -----------------------------
+        // 6. GAMEPLAY STATE & LOGIC
+        // -----------------------------
+        const MAZE_SKILLS = [
+            'SHADOW SPRINT (+25% SPEED)',
+            'BLOOD SHIELD (BLOCK 1 TRAP)',
+            'POLY RESONANCE (DOUBLE RESCUE)',
+            'DEMENTOR BANISH (PUSH BACK)',
+            'CRIMSON SURGE (+15s TIME)'
+        ];
+
+        const gameState = {
+            active: false,
+            level: getCurrentLevel(),
+            fileName: '',
+            fileHash: '',
+            words: [],
+            currentWordIndex: 0,
+            correctWords: 0,
+            totalKeystrokes: 0,
+            correctKeystrokes: 0,
+            typos: 0,
+            isTrapped: false,
+            lives: 3,
+            hp: 100,
+            alliesSaved: 0,
+            totalSeconds: 60,
+            remainingSeconds: 60,
+            startTimeMs: 0,
+            timerInterval: null,
+            skillReady: true
+        };
+
+        // DOM Elements
+        const uploadGateway = document.getElementById('upload-gateway');
+        const typingTerminal = document.getElementById('typing-terminal');
+        const passageDisplay = document.getElementById('passage-display');
+        const typingInput = document.getElementById('typing-input');
+        const fileUploadInput = document.getElementById('file-upload-input');
+        const playerNameInput = document.getElementById('player-name-input');
+        const uploadFeedback = document.getElementById('upload-feedback');
+
+        // Initialize Saved Player Name & UI
+        playerNameInput.value = localStorage.getItem(STORAGE_KEYS.PLAYER_NAME) || '';
+        playerNameInput.addEventListener('input', () => {
+            localStorage.setItem(STORAGE_KEYS.PLAYER_NAME, playerNameInput.value.trim());
+        });
+
+        function refreshGlobalHUD() {
+            const lockedFiles = loadPermanentArray(STORAGE_KEYS.LOCKED_FILES);
+            gameState.level = getCurrentLevel();
+
+            document.getElementById('hud-level-badge').textContent = `LEVEL ${gameState.level} / 100`;
+            document.getElementById('gateway-next-level').textContent = `LEVEL ${gameState.level} / 100`;
+            document.getElementById('gateway-locked-count').textContent = lockedFiles.length;
+
+            const skillName = MAZE_SKILLS[(gameState.level - 1) % MAZE_SKILLS.length];
+            document.getElementById('hud-skill-badge').textContent = `SKILL: ${skillName}`;
+
+            // Lives & Health
+            const hearts = '❤️'.repeat(Math.max(0, gameState.lives)) || '💀';
+            document.getElementById('hud-lives').textContent = `${hearts} (${gameState.lives})`;
+            document.getElementById('hud-hp-text').textContent = `${Math.max(0, Math.round(gameState.hp))}%`;
+            document.getElementById('hud-hp-bar').style.width = `${Math.max(0, Math.min(100, gameState.hp))}%`;
+
+            // Timer
+            const mins = String(Math.floor(Math.max(0, gameState.remainingSeconds) / 60)).padStart(2, '0');
+            const secs = String(Math.max(0, gameState.remainingSeconds) % 60).padStart(2, '0');
+            document.getElementById('hud-timer').textContent = `${mins}:${secs}`;
+
+            // WPM & Accuracy
+            const elapsedMins = Math.max(0.05, (performance.now() - gameState.startTimeMs) / 60000);
+            const wpm = gameState.active ? Math.round(gameState.correctWords / elapsedMins) : 0;
+            const acc = gameState.totalKeystrokes > 0
+                ? Math.round((gameState.correctKeystrokes / gameState.totalKeystrokes) * 100)
+                : 100;
+
+            document.getElementById('hud-wpm').textContent = wpm;
+            document.getElementById('hud-acc').textContent = `${acc}%`;
+            document.getElementById('hud-allies').textContent = gameState.alliesSaved;
+
+            // Maze Progress Bar
+            if (gameState.words.length > 0) {
+                const pct = Math.min(100, (gameState.currentWordIndex / gameState.words.length) * 100);
+                document.getElementById('maze-progress-bar').style.width = `${pct}%`;
+                document.getElementById('maze-progress-label').textContent =
+                    `${gameState.currentWordIndex} / ${gameState.words.length} WORDS TO EXIT PORTAL`;
+            }
+        }
+
+        function showEventModal(icon, title, message, onCloseCallback = null) {
+            const modal = document.getElementById('event-modal');
+            document.getElementById('event-modal-icon').textContent = icon;
+            document.getElementById('event-modal-title').textContent = title;
+            document.getElementById('event-modal-body').textContent = message;
+            modal.classList.remove('hidden');
+            modal.classList.add('flex');
+
+            const closeBtn = document.getElementById('event-modal-close');
+            const closeHandler = () => {
+                modal.classList.add('hidden');
+                modal.classList.remove('flex');
+                closeBtn.removeEventListener('click', closeHandler);
+                if (onCloseCallback) onCloseCallback();
+            };
+            closeBtn.addEventListener('click', closeHandler);
+        }
+
+        // -----------------------------
+        // FILE UPLOAD & PARSING (.DOCX & .HTML ONLY)
+        // -----------------------------
+        async function extractTextFromUploadedFile(file) {
+            const nameLower = file.name.toLowerCase();
+            if (nameLower.endsWith('.docx')) {
+                const arrayBuffer = await file.arrayBuffer();
+                if (typeof mammoth === 'undefined') {
+                    throw new Error('DOCX parser library failed to load. Check internet connection.');
+                }
+                const result = await mammoth.extractRawText({ arrayBuffer });
+                return result.value || '';
+            } else if (nameLower.endsWith('.html') || nameLower.endsWith('.htm')) {
+                const rawHtml = await file.text();
+                const parser = new DOMParser();
+                const doc = parser.parseFromString(rawHtml, 'text/html');
+                // Remove script/style tags so only readable content words are extracted
+                doc.querySelectorAll('script, style, noscript').forEach(el => el.remove());
+                return doc.body ? (doc.body.textContent || '') : '';
+            } else {
+                throw new Error('INVALID FORMAT! Only .DOCX and .HTML files are permitted in this horror maze.');
+            }
+        }
+
+        async function handleFileSelection(file) {
+            if (!file) return;
+            uploadFeedback.classList.add('hidden');
+
+            if (getCurrentLevel() > 100) {
+                showEventModal('👑', 'ALL 100 LEVELS CONQUERED!', 'You have survived all 100 levels of the Horror Typing Maze!');
+                return;
+            }
+
+            try {
+                const rawText = await extractTextFromUploadedFile(file);
+                const cleanedText = rawText.replace(/\s+/g, ' ').trim();
+                const words = cleanedText.split(' ').filter(w => w.length > 0);
+
+                if (words.length === 0) {
+                    throw new Error('The uploaded .DOCX or .HTML file contains no readable words!');
+                }
+
+                // Compute SHA-256 hash of normalized content + filename check
+                const contentHash = await computeSHA256(cleanedText.toLowerCase());
+                const lockedFiles = loadPermanentArray(STORAGE_KEYS.LOCKED_FILES);
+
+                const isDuplicate = lockedFiles.some(
+                    entry => entry.hash === contentHash || entry.fileName.toLowerCase() === file.name.toLowerCase()
+                );
+
+                if (isDuplicate) {
+                    audioFX.playTrapHorrorScreech();
+                    aiVoice.speak('Warning! Duplicate file detected. Retaking previously uploaded documents is permanently blocked. Upload a brand new file to survive.');
+                    showEventModal(
+                        '🚫',
+                        'PERMANENT ANTI-DUPLICATE LOCK TRIGGERED!',
+                        `File "${file.name}" (or identical text content) was ALREADY uploaded in your permanent history! Retakes are strictly forbidden even offline or after refresh. Upload a NEW .docx or .html file to play.`
+                    );
+                    fileUploadInput.value = '';
+                    return;
+                }
+
+                // Permanently lock this file immediately so it can NEVER be retaken
+                const currentLvl = getCurrentLevel();
+                lockedFiles.unshift({
+                    hash: contentHash,
+                    fileName: file.name,
+                    wordCount: words.length,
+                    level: currentLvl,
+                    status: 'IN PROGRESS',
+                    timestamp: getFormattedNow()
+                });
+                savePermanentArray(STORAGE_KEYS.LOCKED_FILES, lockedFiles);
+
+                // Start Maze Level with extracted words!
+                startMazeLevel(file.name, contentHash, words, currentLvl);
+
+            } catch (err) {
+                audioFX.playTrapHorrorScreech();
+                uploadFeedback.textContent = `⚠️ ${err.message}`;
+                uploadFeedback.classList.remove('hidden');
+                aiVoice.speak(err.message);
+            } finally {
+                fileUploadInput.value = '';
+            }
+        }
+
+        fileUploadInput.addEventListener('change', (e) => {
+            if (e.target.files && e.target.files[0]) {
+                handleFileSelection(e.target.files[0]);
+            }
+        });
+
+        // Drag & Drop support
+        const dropZone = document.getElementById('drop-zone');
+        dropZone.addEventListener('dragover', (e) => {
+            e.preventDefault();
+            dropZone.classList.add('border-emerald-400', 'bg-rose-950/60');
+        });
+        dropZone.addEventListener('dragleave', () => {
+            dropZone.classList.remove('border-emerald-400', 'bg-rose-950/60');
+        });
+        dropZone.addEventListener('drop', (e) => {
+            e.preventDefault();
+            dropZone.classList.remove('border-emerald-400', 'bg-rose-950/60');
+            if (e.dataTransfer.files && e.dataTransfer.files[0]) {
+                handleFileSelection(e.dataTransfer.files[0]);
+            }
+        });
+
+        // -----------------------------
+        // MAZE LEVEL INITIALIZATION & TYPING LOOP
+        // -----------------------------
+        function startMazeLevel(fileName, fileHash, words, level) {
+            // Calculate proportional timer based on exact word count (e.g. ~2.4 seconds per word, min 15s)
+            const secondsPerWord = Math.max(1.35, 2.6 - level * 0.01);
+            const calculatedSeconds = Math.max(15, Math.ceil(words.length * secondsPerWord));
+
+            gameState.active = true;
+            gameState.level = level;
+            gameState.fileName = fileName;
+            gameState.fileHash = fileHash;
+            gameState.words = words;
+            gameState.currentWordIndex = 0;
+            gameState.correctWords = 0;
+            gameState.totalKeystrokes = 0;
+            gameState.correctKeystrokes = 0;
+            gameState.typos = 0;
+            gameState.isTrapped = false;
+            gameState.lives = 3;
+            gameState.hp = 100;
+            gameState.alliesSaved = 0;
+            gameState.totalSeconds = calculatedSeconds;
+            gameState.remainingSeconds = calculatedSeconds;
+            gameState.startTimeMs = performance.now();
+            gameState.skillReady = true;
+
+            // Build 3D Maze for this level
+            buildMazeCorridorEntities(level);
+
+            // Switch UI to Active Maze Terminal
+            uploadGateway.classList.add('hidden');
+            typingTerminal.classList.remove('hidden');
+            document.getElementById('maze-progress-wrapper').classList.remove('hidden');
+
+            document.getElementById('active-file-name').textContent = `${fileName} (LVL ${level})`;
+            document.getElementById('active-word-count').textContent = `${words.length} WORDS • ${calculatedSeconds}s TIMER`;
+            document.getElementById('threat-text').textContent =
+                `LEVEL ${level} ACTIVE: MONOGAMY GUARDS & DEMENTORS HUNTING YOU! TYPE FAST TO REACH POLY EXIT!`;
+
+            const skillBtn = document.getElementById('btn-use-skill');
+            skillBtn.disabled = false;
+            skillBtn.textContent = '⚡ SKILL (READY)';
+
+            renderPassageWindow();
+            refreshGlobalHUD();
+
+            typingInput.value = '';
+            typingInput.focus();
+
+            // Blood fireworks welcome burst
+            spawnBloodFirework(window.innerWidth / 2, window.innerHeight / 2, 65, true);
+            audioFX.playBloodFirework();
+            aiVoice.speak(
+                `Level ${level} initiated. ${words.length} words extracted from ${fileName}. You have ${calculatedSeconds} seconds. Outrun the Monogamy Guards and Dementors, save the Poly allies, and reach the exit!`
+            );
+
+            // Start Countdown Timer
+            if (gameState.timerInterval) clearInterval(gameState.timerInterval);
+            gameState.timerInterval = setInterval(() => {
+                if (!gameState.active) return;
+                gameState.remainingSeconds--;
+                refreshGlobalHUD();
+
+                if (gameState.remainingSeconds === 10) {
+                    aiVoice.speak('Ten seconds remaining! Dementors are closing in!');
+                }
+
+                if (gameState.remainingSeconds <= 0) {
+                    finishMazeLevel(false, 'TIME EXPIRED! The Monogamy Guards and Dementors caught you in the dark maze.');
+                }
+            }, 1000);
+        }
+
+        function renderPassageWindow() {
+            // Render a sliding window around currentWordIndex so even huge 50,000-word DOCX files stay ultra-fast!
+            const start = Math.max(0, gameState.currentWordIndex - 12);
+            const end = Math.min(gameState.words.length, gameState.currentWordIndex + 45);
+            let html = '';
+
+            for (let i = start; i < end; i++) {
+                const safeWord = gameState.words[i]
+                    .replace(/&/g, '&amp;')
+                    .replace(/</g, '&lt;')
+                    .replace(/>/g, '&gt;');
+
+                if (i < gameState.currentWordIndex) {
+                    html += `<span class="word-correct">${safeWord}</span> `;
+                } else if (i === gameState.currentWordIndex) {
+                    const trapClass = gameState.isTrapped ? 'word-current word-trapped' : 'word-current';
+                    html += `<span id="active-word-span" class="${trapClass}">${safeWord}</span> `;
+                } else {
+                    html += `<span class="text-zinc-400">${safeWord}</span> `;
+                }
+            }
+            passageDisplay.innerHTML = html;
+
+            const activeSpan = document.getElementById('active-word-span');
+            if (activeSpan) {
+                activeSpan.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+            }
+        }
+
+        // Real-time Typing Evaluation
+        typingInput.addEventListener('input', () => {
+            if (!gameState.active) return;
+            const targetWord = gameState.words[gameState.currentWordIndex];
+            if (!targetWord) return;
+
+            const rawVal = typingInput.value;
+            gameState.totalKeystrokes++;
+
+            // Check if user pressed Space to submit word or typed exact word at end of passage
+            const submittedWithSpace = rawVal.endsWith(' ');
+            const typedTrimmed = rawVal.trim();
+
+            if (submittedWithSpace) {
+                if (typedTrimmed === targetWord) {
+                    handleCorrectWordTyped();
+                } else {
+                    handleTypoPenalty('WRONG WORD SUBMITTED! You hit a corner trap — fix the typo to move!');
+                }
+                return;
+            }
+
+            // Live prefix check for immediate trap lock if character is wrong
+            if (targetWord.startsWith(rawVal)) {
+                gameState.correctKeystrokes++;
+                if (gameState.isTrapped) {
+                    gameState.isTrapped = false;
+                    document.getElementById('trap-status-indicator').className =
+                        'px-2.5 py-0.5 rounded bg-emerald-950 border border-emerald-600/60 text-emerald-300 font-bold';
+                    document.getElementById('trap-status-indicator').textContent =
+                        '✅ ESCAPED TRAP — KEEP TYPING!';
+                    renderPassageWindow();
+                }
+
+                // Auto-complete final word without needing trailing space
+                if (gameState.currentWordIndex === gameState.words.length - 1 && rawVal === targetWord) {
+                    handleCorrectWordTyped();
+                }
+            } else {
+                handleTypoPenalty('TYPO TRAP! Forward movement locked — fix your spelling before Dementors strike!');
+            }
+
+            refreshGlobalHUD();
+        });
+
+        function handleCorrectWordTyped() {
+            gameState.isTrapped = false;
+            gameState.correctWords++;
+            gameState.currentWordIndex++;
+            typingInput.value = '';
+
+            // Restore slight HP on accurate word
+            gameState.hp = Math.min(100, gameState.hp + 2);
+
+            // Trigger Blood Fireworks at active word screen position + random sky burst
+            const activeSpan = document.getElementById('active-word-span');
+            if (activeSpan) {
+                const rect = activeSpan.getBoundingClientRect();
+                spawnBloodFirework(rect.left + rect.width / 2, rect.top, 36, true);
+            } else {
+                spawnBloodFirework(window.innerWidth * 0.5, window.innerHeight * 0.45, 45, true);
+            }
+            audioFX.playBloodFirework();
+
+            // Advance player deeper into the 3D VR Maze toward the Exit Portal
+            const corridorLength = 140 + Math.min(gameState.level * 2, 160);
+            const progressRatio = gameState.currentWordIndex / gameState.words.length;
+            playerTargetZ = 6 - progressRatio * corridorLength;
+
+            // Check if player passed any caged Polyamory/Single Allies to rescue them!
+            polyCages.forEach((cage) => {
+                if (!cage.userData.rescued && playerTargetZ <= cage.position.z + 2.5) {
+                    cage.userData.rescued = true;
+                    scene.remove(cage);
+                    gameState.alliesSaved++;
+                    gameState.lives = Math.min(9, gameState.lives + 1);
+                    gameState.hp = 100;
+                    audioFX.playAllyRescueChime();
+                    spawnBloodFirework(window.innerWidth / 2, window.innerHeight * 0.35, 65, true);
+                    aiVoice.speak('Poly ally rescued! Plus one life gained!', false);
+                }
+            });
+
+            // Every 15 correct words grants +1 Life streak bonus
+            if (gameState.correctWords % 15 === 0) {
+                gameState.lives = Math.min(9, gameState.lives + 1);
+                audioFX.playAllyRescueChime();
+            }
+
+            document.getElementById('trap-status-indicator').className =
+                'px-2.5 py-0.5 rounded bg-emerald-950 border border-emerald-600/60 text-emerald-300 font-bold';
+            document.getElementById('trap-status-indicator').textContent =
+                '🩸 BLOOD PATH ILLUMINATED — ADVANCING TO EXIT!';
+
+            renderPassageWindow();
+            refreshGlobalHUD();
+
+            // Check Level Completion!
+            if (gameState.currentWordIndex >= gameState.words.length) {
+                finishMazeLevel(true, 'YOU ESCAPED THE LABYRINTH AND SAVED THE POLY ALLIES!');
+            }
+        }
+
+        function handleTypoPenalty(warningText) {
+            gameState.typos++;
+            gameState.hp -= 12;
+
+            if (!gameState.isTrapped) {
+                gameState.isTrapped = true;
+                audioFX.playTrapHorrorScreech();
+
+                // Screen shake & red damage vignette
+                document.body.classList.add('shake-active');
+                const flash = document.getElementById('damage-flash');
+                flash.classList.replace('bg-red-700/0', 'bg-red-700/35');
+                setTimeout(() => {
+                    document.body.classList.remove('shake-active');
+                    flash.classList.replace('bg-red-700/35', 'bg-red-700/0');
+                }, 320);
+
+                // Push nearest Dementor/Monogamy Guard closer!
+                if (dementors.length > 0) {
+                    const randomGuard = dementors[Math.floor(Math.random() * dementors.length)];
+                    randomGuard.position.z = Math.min(camera.position.z - 2.2, randomGuard.position.z + 6);
+                }
+            }
+
+            document.getElementById('trap-status-indicator').className =
+                'px-2.5 py-0.5 rounded bg-red-950 border border-red-500 text-amber-200 font-bold';
+            document.getElementById('trap-status-indicator').textContent = `⚠️ ${warningText}`;
+
+            // If HP drops to 0, lose 1 Life (Breakup Penalty!)
+            if (gameState.hp <= 0) {
+                gameState.lives--;
+                gameState.hp = 100;
+                audioFX.playTrapHorrorScreech();
+                aiVoice.speak('Monogamy guard caught you! Breakup penalty! Minus one life!');
+
+                if (gameState.lives <= 0) {
+                    finishMazeLevel(false, 'DEVOURED BY DEMENTORS & MONOGAMY GUARDS! All lives lost.');
+                    return;
+                }
+            }
+
+            renderPassageWindow();
+            refreshGlobalHUD();
+        }
+
+        // Maze Survival Skill Button
+        document.getElementById('btn-use-skill').addEventListener('click', () => {
+            if (!gameState.active || !gameState.skillReady) return;
+            gameState.skillReady = false;
+            const skillBtn = document.getElementById('btn-use-skill');
+            skillBtn.disabled = true;
+            skillBtn.textContent = '⚡ SKILL USED';
+
+            // Banish Dementors backward, grant +12 seconds, heal HP, and clear trap
+            gameState.remainingSeconds += 12;
+            gameState.hp = 100;
+            gameState.isTrapped = false;
+            dementors.forEach(d => { d.position.z -= 18; });
+
+            spawnBloodFirework(window.innerWidth / 2, window.innerHeight / 2, 70, true);
+            audioFX.playAllyRescueChime();
+            aiVoice.speak('Maze survival skill activated! Dementors banished and twelve seconds added!');
+            refreshGlobalHUD();
+            typingInput.focus();
+        });
+
+        // Finish Level (Victory or Game Over) & Save Permanent Records
+        function finishMazeLevel(isVictory, summaryMessage) {
+            gameState.active = false;
+            if (gameState.timerInterval) clearInterval(gameState.timerInterval);
+
+            const elapsedMins = Math.max(0.05, (performance.now() - gameState.startTimeMs) / 60000);
+            const finalWpm = Math.round(gameState.correctWords / elapsedMins);
+            const finalAcc = gameState.totalKeystrokes > 0
+                ? Math.round((gameState.correctKeystrokes / gameState.totalKeystrokes) * 100)
+                : 100;
+            const survivorName = (playerNameInput.value.trim() || 'ANONYMOUS SURVIVOR').toUpperCase();
+            const timestamp = getFormattedNow();
+
+            // Update status in Permanent Locked Files Vault
+            const lockedFiles = loadPermanentArray(STORAGE_KEYS.LOCKED_FILES);
+            const fileRecord = lockedFiles.find(f => f.hash === gameState.fileHash);
+            if (fileRecord) {
+                fileRecord.status = isVictory ? 'ESCAPED (VICTORY)' : 'TRAPPED (FAILED)';
+                fileRecord.timestamp = timestamp;
+                savePermanentArray(STORAGE_KEYS.LOCKED_FILES, lockedFiles);
+            }
+
+            // Record in Permanent Highscores Leaderboard
+            const highscores = loadPermanentArray(STORAGE_KEYS.HIGHSCORES);
+            highscores.push({
+                name: survivorName,
+                level: gameState.level,
+                wpm: finalWpm,
+                accuracy: finalAcc,
+                alliesSaved: gameState.alliesSaved,
+                wordCount: gameState.words.length,
+                fileName: gameState.fileName,
+                status: isVictory ? 'ESCAPED' : 'CAUGHT',
+                timestamp
+            });
+            // Sort by Level desc, then WPM desc, then Accuracy desc
+            highscores.sort((a, b) => (b.level - a.level) || (b.wpm - a.wpm) || (b.accuracy - a.accuracy));
+            savePermanentArray(STORAGE_KEYS.HIGHSCORES, highscores);
+
+            // Advance Level (up to 100) on Victory
+            if (isVictory && gameState.level < 100) {
+                setCurrentLevel(gameState.level + 1);
+            }
+
+            // Reset UI back to Upload Gateway for the next unique .docx / .html file
+            typingTerminal.classList.add('hidden');
+            document.getElementById('maze-progress-wrapper').classList.add('hidden');
+            uploadGateway.classList.remove('hidden');
+            document.getElementById('threat-text').textContent =
+                `UPLOAD A NEW UNIQUE .DOCX OR .HTML FILE FOR LEVEL ${getCurrentLevel()}`;
+
+            refreshGlobalHUD();
+
+            if (isVictory) {
+                spawnBloodFirework(window.innerWidth * 0.3, window.innerHeight * 0.4, 70, true);
+                spawnBloodFirework(window.innerWidth * 0.7, window.innerHeight * 0.4, 70, true);
+                audioFX.playAllyRescueChime();
+                aiVoice.speak(
+                    `Level ${gameState.level} complete! Speed: ${finalWpm} words per minute. Accuracy: ${finalAcc} percent. Upload a new unique D O C X or H T M L file to enter Level ${getCurrentLevel()}.`
+                );
+                showEventModal(
+                    '🏆',
+                    `LEVEL ${gameState.level} ESCAPED!`,
+                    `${summaryMessage}\n\n• WPM: ${finalWpm} | Accuracy: ${finalAcc}%\n• Poly Allies Saved: ${gameState.alliesSaved}\n• Next Stage Unlocked: LEVEL ${getCurrentLevel()} / 100\n\nUpload a BRAND NEW .docx or .html file to continue!`
+                );
+            } else {
+                audioFX.playTrapHorrorScreech();
+                aiVoice.speak(
+                    `Game over! ${summaryMessage} Your file is permanently locked. Upload a new D O C X or H T M L file to try again.`
+                );
+                showEventModal(
+                    '💀',
+                    'CAUGHT IN THE HORROR MAZE!',
+                    `${summaryMessage}\n\n• WPM: ${finalWpm} | Accuracy: ${finalAcc}%\n• Note: "${gameState.fileName}" is now permanently locked in history. Upload a NEW .docx or .html file to play again!`
+                );
+            }
+        }
+
+        // -----------------------------
+        // 7. PERMANENT VAULT & LEADERBOARD MODAL
+        // -----------------------------
+        const vaultModal = document.getElementById('vault-modal');
+        const panelHighscores = document.getElementById('panel-highscores');
+        const panelUploads = document.getElementById('panel-uploads');
+        const tabHighscores = document.getElementById('tab-highscores');
+        const tabUploads = document.getElementById('tab-uploads');
+
+        function renderVaultTables() {
+            const highscores = loadPermanentArray(STORAGE_KEYS.HIGHSCORES);
+            const lockedFiles = loadPermanentArray(STORAGE_KEYS.LOCKED_FILES);
+            document.getElementById('vault-total-files').textContent = lockedFiles.length;
+
+            const hsBody = document.getElementById('highscore-tbody');
+            if (highscores.length === 0) {
+                hsBody.innerHTML = `<tr><td colspan="8" class="p-6 text-center text-zinc-500">No maze runs recorded yet. Upload a .docx or .html file to etch your name into history!</td></tr>`;
+            } else {
+                hsBody.innerHTML = highscores.map((row, idx) => `
+                    <tr class="hover:bg-rose-950/30">
+                        <td class="p-3 font-bold text-amber-400">#${idx + 1}</td>
+                        <td class="p-3 font-bold text-white">${row.name}</td>
+                        <td class="p-3 text-rose-400 font-bold">LVL ${row.level}</td>
+                        <td class="p-3 text-emerald-400 font-bold">${row.wpm} WPM</td>
+                        <td class="p-3 text-cyan-300">${row.accuracy}%</td>
+                        <td class="p-3 text-pink-400">❤️ ${row.alliesSaved}</td>
+                        <td class="p-3 text-zinc-300">${row.wordCount} words</td>
+                        <td class="p-3 text-zinc-400 text-[11px]">${row.timestamp}</td>
+                    </tr>
+                `).join('');
+            }
+
+            const upBody = document.getElementById('uploads-tbody');
+            if (lockedFiles.length === 0) {
+                upBody.innerHTML = `<tr><td colspan="6" class="p-6 text-center text-zinc-500">No .docx or .html files locked yet.</td></tr>`;
+            } else {
+                upBody.innerHTML = lockedFiles.map((f) => `
+                    <tr class="hover:bg-rose-950/30">
+                        <td class="p-3 font-bold text-rose-400">LVL ${f.level}</td>
+                        <td class="p-3 font-bold text-white">${f.fileName}</td>
+                        <td class="p-3 text-emerald-300">${f.wordCount} words</td>
+                        <td class="p-3 font-bold ${f.status.includes('VICTORY') ? 'text-emerald-400' : 'text-rose-400'}">${f.status}</td>
+                        <td class="p-3 text-zinc-500 text-[10px]">${f.hash.slice(0, 20)}...</td>
+                        <td class="p-3 text-zinc-400 text-[11px]">${f.timestamp}</td>
+                    </tr>
+                `).join('');
+            }
+        }
+
+        document.getElementById('btn-open-vault').addEventListener('click', () => {
+            renderVaultTables();
+            vaultModal.classList.remove('hidden');
+            vaultModal.classList.add('flex');
+        });
+
+        function closeVaultModal() {
+            vaultModal.classList.add('hidden');
+            vaultModal.classList.remove('flex');
+            audioFX.playMouseBloodSparkle();
+        }
+
+        document.getElementById('btn-close-vault').addEventListener('click', closeVaultModal);
+        // Clicking outside the vault modal card dismisses it
+        vaultModal.addEventListener('click', (e) => {
+            if (e.target === vaultModal) closeVaultModal();
+        });
+
+        tabHighscores.addEventListener('click', () => {
+            tabHighscores.className = 'px-4 py-2 rounded-xl bg-rose-700 text-white font-bold cursor-pointer';
+            tabUploads.className = 'px-4 py-2 rounded-xl bg-zinc-900 text-zinc-300 hover:bg-zinc-800 border border-zinc-700 font-bold cursor-pointer';
+            panelHighscores.classList.remove('hidden');
+            panelUploads.classList.add('hidden');
+        });
+
+        tabUploads.addEventListener('click', () => {
+            tabUploads.className = 'px-4 py-2 rounded-xl bg-rose-700 text-white font-bold cursor-pointer';
+            tabHighscores.className = 'px-4 py-2 rounded-xl bg-zinc-900 text-zinc-300 hover:bg-zinc-800 border border-zinc-700 font-bold cursor-pointer';
+            panelUploads.classList.remove('hidden');
+            panelHighscores.classList.add('hidden');
+        });
+
+        // Audio Mute/Unmute Toggle
+        document.getElementById('btn-toggle-audio').addEventListener('click', (e) => {
+            audioFX.enabled = !audioFX.enabled;
+            e.target.textContent = audioFX.enabled ? '🔊 AI & SFX: ON' : '🔇 AI & SFX: OFF';
+            if (!audioFX.enabled && 'speechSynthesis' in window) {
+                window.speechSynthesis.cancel();
+            }
+        });
+
+        // Boot 3D VR Maze & HUD on Window Load
+        window.onload = function () {
+            initThreeMaze();
+            animateThreeLoop();
+            refreshGlobalHUD();
+        };
+    </script>
+</body>
+</html>
